@@ -1,5 +1,5 @@
 ---
-description: Multi-step sign-up flow (Figma-based) - steps, validation, components, styling
+description: Multi-step sign-up flow (Figma-based) - steps, state, validation, components, styling, and gotchas
 globs:
   - "src/pages/SignUpPage.jsx"
   - "src/pages/SignUpPage.scss"
@@ -8,41 +8,104 @@ alwaysApply: false
 
 # Sign-Up Flow
 
-Route `/signup` renders `src/pages/SignUpPage.jsx` (styles in `SignUpPage.scss`). Built from five Figma frames in "InsureCo Design System" (file `GjbytUJLP1oVJwsHI223Tq`): Personal Info `11148:21182`, Address `11152:24746`, Insurance Type `11152:26346`, Car Info `11155:66606`, Home Info `11155:70551`. Major elements carry `data-node-id` attributes for re-syncing with Figma.
+Route `/signup` renders `src/pages/SignUpPage.jsx` (styles in `SignUpPage.scss`, wired up in `src/App.jsx`). It replaced the old `SignUpComingSoon` placeholder.
 
-## Steps
+Built from five Figma frames in "InsureCo Design System" (file key `GjbytUJLP1oVJwsHI223Tq`):
 
-Steps are computed with `useMemo` from `formData.insuranceType` and shown in `StepBreadcrumb` (labels: Personal, Address, Coverage, then Car and/or Home):
+| Step | Figma node |
+|---|---|
+| Personal Info | `11148:21182` |
+| Address | `11152:24746` |
+| Insurance Type | `11152:26346` |
+| Car Info | `11155:66606` |
+| Home Info | `11155:70551` |
 
-1. `personal` - first/last name, email, phone, date of birth (Carbon `DatePicker` + `DatePickerInput`)
-2. `address` - street, city, state (half-width `Select`), zip
-3. `insurance` - `TileGroup` + `RadioTile`: car / home / both
-4. `car` (car or both) - make, model, year `Select`, mileage and miles/year `NumberInput`, optional VIN
-5. `home` (home or both) - home type `Select`, year built `Select` (1800-current), square feet and estimated value `NumberInput`
+Major elements carry `data-node-id` attributes so the code can be traced back to Figma and re-synced.
 
-Before a coverage type is chosen a placeholder "Details" step is shown as step 4. The final step's primary button reads "Create Account", logs `formData`, and navigates to `/dashboard`.
+## File map
+
+- `src/pages/SignUpPage.jsx` - page, step logic, validators, and the `StepSection` helper (heading + description wrapper used by every step).
+- `src/pages/SignUpPage.scss` - all page styles, token-based only.
+- `src/components/StepBreadcrumb.jsx` - progress tracker (custom; Carbon `ProgressIndicator` is not used here).
+- `src/utils/businessHelpers.js` - `formatDateForInput`, `isValidEmail`, `isValidPhone`, `isValidZipCode`, `isValidVIN`.
+- `src/styles/components.scss` - global field theming; includes `.cds--date-picker__input` and the calendar icon fill.
+
+## Page layout (top to bottom)
+
+1. Banner (`.signup-banner`): title "Sign Up for InsureCo" and subtitle, red gradient.
+2. Progress card (`.signup-progress`) containing `StepBreadcrumb`.
+3. Form card (`.signup-card`): 5px brand-red top border, the current step's content, then the action row (`.signup-actions`).
+
+The whole page sits in a centered container (`max-width: var(--container-max-width-sm)`, 640px, which matches the 639px content width in Figma).
+
+## Steps and navigation
+
+Steps are derived with `useMemo` from `formData.insuranceType`; `currentStep` is an index into that array and `stepKey = steps[currentStep].key` selects what `renderStepContent` shows.
+
+| Key | Label | Shown when | Fields |
+|---|---|---|---|
+| `personal` | Personal | always | first name, last name, email, phone, date of birth |
+| `address` | Address | always | street, city, state, zip |
+| `insurance` | Coverage | always | car / home / both tiles |
+| `car` | Car | type is car or both | make, model, year, mileage, miles per year, VIN (optional) |
+| `home` | Home | type is home or both | home type, year built, square feet, estimated value |
+| `details` | Details | type not yet chosen | placeholder only, never rendered |
+
+Notes:
+- The `details` placeholder keeps the tracker at four steps before a choice is made. It is never reachable because the `insurance` step will not advance without a selection.
+- The insurance choice can change by going Back; steps recompute and the user continues from the same index.
+- `isLastStep` is `currentStep === steps.length - 1`. On the last step the primary button becomes "Create Account", logs `formData` with `console.log`, and navigates to `/dashboard`. There is no backend call yet.
+- Back is hidden on step 1. Back clears errors and scrolls to top.
+- Cancel (tertiary) appears only on the `car` step and navigates to `/`. This copies the Figma literally.
+
+## State
+
+Single `formData` object (`INITIAL_FORM`), updated through `update(field, value)`, which also clears that field's error. Two small prop builders keep JSX short:
+- `fieldProps(field)` for `TextInput` / `Select`: value, change handler, `invalid`, `invalidText`.
+- `numberProps(field)` for `NumberInput`: same plus `allowEmpty` and `min: 0`; the handler reads `{ value }` from Carbon's second argument.
+
+Selects use an empty first option so nothing is preselected.
 
 ## Validation
 
-Per-step validators live in the `validators` object and run on Next. Errors show via Carbon `invalid`/`invalidText`. Reuses `isValidEmail`, `isValidPhone`, `isValidZipCode`, `isValidVIN` from `src/utils/businessHelpers.js`. VIN is optional but validated if entered. Date of birth must be a real past date in `mm/dd/yyyy`.
+`validators` maps a step key to a function returning an error object. It runs when Next is pressed; any error blocks navigation. Errors display through Carbon `invalid` / `invalidText`.
+
+- personal: all fields required; email via `isValidEmail`; phone via `isValidPhone` (10 digits); date of birth must be a real past date in `mm/dd/yyyy` (`isValidDateInput`).
+- address: all required; zip via `isValidZipCode` (5 or 9 digit).
+- insurance: a selection is required; error renders in `.signup-error` (`role="alert"`).
+- car: make, model, year required; VIN optional but validated by `isValidVIN` when present (input is uppercased and capped at 17 characters).
+- home: home type, year built, and square feet required; estimated value optional.
 
 ## Date of Birth
 
-Stored as a `mm/dd/yyyy` string via `formatDateForInput` (added to `businessHelpers.js`). `DatePickerInput` needs BOTH `value` and `onChange` (for typed text); without `onChange` React discards keystrokes. See `date-picker-implementation.mdc`.
+Stored as a `mm/dd/yyyy` string via `formatDateForInput`. `DatePickerInput` needs both `value` AND `onChange`: the picker's `onChange` handles calendar picks, and the input's `onChange` handles typed text. Without the input `onChange`, React discards keystrokes because the value is controlled. `maxDate` is today. See `date-picker-implementation.mdc`.
+
+## Insurance tiles
+
+Carbon `TileGroup` + `RadioTile`. Carbon renders `fieldset > legend + div > RadioTiles` and applies `className` to the fieldset only, so:
+- the flex gap is set on the inner `div` (`.signup-insurance-tiles > div`);
+- the `legend` is required for accessibility but not in the design, so it is visually hidden;
+- `TileGroup`'s `onChange` receives the selected value as its first argument.
 
 ## Figma deviations (intentional)
 
-- Zip placeholder is `12345` (Figma shows a phone number placeholder).
-- Home step heading is "Home Details" (Figma heading says "Car Details" but subtitle says home).
-- Figma number inputs show `1000`; they start empty here (`allowEmpty`).
-- Figma "Cancel" button appears only on the Car step; that is reproduced literally (navigates to `/`). No arrow icon on Cancel.
-- Figma progress steps are placeholders ("Step / Optional label"); real labels are used.
-- No final-step design exists; last step uses "Create Account" in place of "Next".
+- Zip placeholder is `12345` (Figma shows a phone number).
+- Home step heading is "Home Details" (Figma heading says "Car Details" while the subtitle is about the home).
+- Figma number inputs show `1000`; here they start empty.
+- Figma progress items are placeholders ("Step / Optional label"); short real labels are used so five steps fit without truncation.
+- Figma has no final-step design; the last step uses "Create Account" instead of "Next".
 
 ## Styling notes
 
-- Uses global tokens only (no hardcoded colors). Banner gradient: `--color-brand-red-60` to `--color-brand-red-70`.
-- `TileGroup` renders `fieldset > legend + div > RadioTiles`; flex gap is applied to the inner `div`, and the legend is visually hidden.
-- Carbon's date picker input has a fixed width inside shrink-wrapped containers; `.signup-step` overrides `inline-size` on the picker containers to fill the card.
-- `.cds--date-picker__input` was added to the global field theming in `src/styles/components.scss` so it follows dark themes.
-- Mobile (< 672px): buttons stack full width with Next on top, step labels wrap, half-width State becomes full width.
+- Tokens only; no hardcoded colors or spacing. Banner gradient runs from `--color-brand-red-60` to `--color-brand-red-70`. Look values up in `design-system-docs/*-tokens.mdx` before adding any literal.
+- Carbon's date picker input has a fixed width inside shrink-wrapped containers. `.signup-step` overrides `width` / `inline-size` on the picker containers, wrapper, and input so it fills the card.
+- Mobile (below 672px): padding shrinks, State select goes full width, step labels wrap, and the action buttons stack full width with the primary button on top (`column-reverse`).
+- Dark theme: verified with `g100`; the date input and calendar icon are themed globally in `components.scss`.
+
+## Testing checklist
+
+1. Submit step 1 empty: every field shows "Required".
+2. Type a date of birth by keyboard and also pick one from the calendar.
+3. Walk all three paths: car only, home only, both. Check step labels and the last-step button.
+4. Enter a bad VIN (for example `abc`) and confirm the error; clear it and continue.
+5. Check mobile width and the dark theme.
