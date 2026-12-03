@@ -45,6 +45,7 @@
 .cds--text-input,
 .cds--text-area,
 .cds--select-input,
+.cds--date-picker__input,
 .cds--number__input-wrapper input {
   background-color: var(--field-background) !important;
   color: var(--field-text) !important;
@@ -84,7 +85,8 @@
 // Placeholder text styling
 .cds--text-input::placeholder,
 .cds--text-area::placeholder,
-.cds--select-input::placeholder {
+.cds--select-input::placeholder,
+.cds--date-picker__input::placeholder {
   color: var(--field-placeholder);
   opacity: 0.6;
 }
@@ -546,4 +548,9 @@
     background-color: var(--background-secondary) !important;
     border-color: var(--border-subtle) !important;
   }
+}
+
+// Date picker calendar icon stays readable in dark themes
+.cds--date-picker__icon {
+  fill: var(--text-secondary) !important;
 }
